@@ -1,33 +1,116 @@
 // ==========================================================================
-// VERDANT MARKET — Interactive Storefront Logic
+// VERDANT MARKET — Multi-Page Storefront Logic
 // ==========================================================================
 
 const FREE_DELIVERY_THRESHOLD = 45.0;
 const DELIVERY_FEE = 4.95;
 
+const AISLE_DESCRIPTIONS = {
+  fruits: 'Sun-ripened berries, creamy California Hass avocados, and seasonal orchard figs harvested at peak sweetness.',
+  greens: 'Crisp lacinato kale, sweet baby spinach, heirloom tomatoes, and rainbow carrots pulled from living soil.',
+  bakery: 'Stone-baked 36-hour fermented sourdough boules and Normandy-butter laminated croissants baked before dawn.',
+  dairy: 'Non-homogenized A2 glass-bottle milk, deep-amber pasture-raised eggs, and 24-month cave-aged cheddar.',
+  pantry: 'Single-estate cold-pressed extra virgin olive oil, raw wildflower honey, and slow-dried bronze-die pasta.',
+  beverages: 'Raw hydraulic-pressed Valencia citrus & kale juices alongside Uji first-harvest ceremonial matcha lattes.',
+  snacks: 'Bean-to-bar Peruvian dark chocolate, rosemary tamari almonds, and maple-baked pecan granola clusters.'
+};
+
+const params = new URLSearchParams(window.location.search);
+
 const state = {
-  category: 'all',
-  dietary: 'all',
+  category: params.get('category') || 'all',
+  dietary: params.get('filter') || 'all',
   sort: 'featured',
-  search: '',
+  search: params.get('q') || '',
   cart: JSON.parse(localStorage.getItem('verdant_cart') || '{}'),
   wishlist: new Set(JSON.parse(localStorage.getItem('verdant_wishlist') || '[]')),
   promoApplied: false,
   deliverySlot: 'Express 45 min'
 };
 
-// Seed a thoughtful starter item only if first visit? Better to keep cart clean (0) or let user add freely!
-// Let's keep cart clean so the user experiences adding items, plus one-click "Add Harvest Box" from Hero/Spotlight.
+// Mount shared Drawer, Modals & Toast Stack if not in static HTML
+function ensureSharedOverlays() {
+  if (!document.getElementById('backdrop')) {
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `
+      <div class="backdrop" id="backdrop"></div>
+      <aside class="cart-drawer" id="cart-drawer" aria-hidden="true" aria-label="Shopping Basket">
+        <div class="cart-drawer__header">
+          <h2 class="cart-drawer__title">Your Market Basket</h2>
+          <button type="button" class="close-btn" id="cart-close" aria-label="Close basket">✕</button>
+        </div>
+        <div class="delivery-progress">
+          <div id="delivery-progress-text">Add <strong>$45.00</strong> for free 45-min chilled delivery</div>
+          <div class="delivery-progress__bar">
+            <div class="delivery-progress__fill" id="delivery-progress-fill"></div>
+          </div>
+        </div>
+        <div class="cart-items" id="cart-items"></div>
+        <div class="cart-drawer__footer">
+          <div class="slot-pills" role="group" aria-label="Delivery time slot">
+            <button type="button" class="slot-pill is-active" data-slot="Express 45 min">⚡ 45 min</button>
+            <button type="button" class="slot-pill" data-slot="Today 6–8 PM">🌙 6–8 PM</button>
+            <button type="button" class="slot-pill" data-slot="Tomorrow 8–10 AM">☀️ 8–10 AM</button>
+          </div>
+          <div class="promo-row">
+            <input type="text" id="promo-input" placeholder="Promo code (try FRESH15)" aria-label="Promo code">
+            <button type="button" id="promo-apply">Apply</button>
+          </div>
+          <div class="summary-lines">
+            <div class="summary-line">
+              <span>Subtotal</span>
+              <span id="summary-subtotal">$0.00</span>
+            </div>
+            <div class="summary-line" id="summary-discount-row" style="display:none;color:var(--forest-700);font-weight:700;">
+              <span>Promo (FRESH15)</span>
+              <span id="summary-discount">−$0.00</span>
+            </div>
+            <div class="summary-line">
+              <span>Chilled Delivery</span>
+              <span id="summary-delivery">$0.00</span>
+            </div>
+            <div class="summary-line summary-line--total">
+              <span>Estimated Total</span>
+              <span id="summary-total">$0.00</span>
+            </div>
+          </div>
+          <button type="button" class="btn btn--primary checkout-btn" id="checkout-btn">
+            Proceed to Checkout →
+          </button>
+        </div>
+      </aside>
+      <div class="modal" id="quickview-modal" role="dialog" aria-modal="true" aria-label="Product Quick View">
+        <div class="modal-card">
+          <button type="button" class="close-btn modal-close" id="qv-close" aria-label="Close quick view">✕</button>
+          <div id="quickview-content"></div>
+        </div>
+      </div>
+      <div class="modal" id="checkout-modal" role="dialog" aria-modal="true" aria-label="Checkout">
+        <div class="modal-card checkout-modal-card">
+          <button type="button" class="close-btn modal-close" id="co-close" aria-label="Close checkout">✕</button>
+          <div id="checkout-content"></div>
+        </div>
+      </div>
+      <div class="toast-container" id="toast-container" aria-live="polite"></div>
+      `
+    );
+  }
+}
+
+ensureSharedOverlays();
 
 const els = {
   header: document.getElementById('site-header'),
   searchInput: document.getElementById('search-input'),
   searchClear: document.getElementById('search-clear'),
   categoryGrid: document.getElementById('category-grid'),
+  aisleShowcaseGrid: document.getElementById('aisle-showcase-grid'),
   filterPills: document.querySelectorAll('.filter-pill'),
   sortSelect: document.getElementById('sort-select'),
   resultsCount: document.getElementById('results-count'),
   productGrid: document.getElementById('product-grid'),
+  bundleGrid: document.getElementById('bundle-grid'),
   wishlistNavBtn: document.getElementById('wishlist-nav-btn'),
   wishlistNavCount: document.getElementById('wishlist-nav-count'),
   cartTrigger: document.getElementById('cart-trigger'),
@@ -57,7 +140,6 @@ const els = {
   newsletterEmail: document.getElementById('newsletter-email')
 };
 
-// Utilities
 const formatMoney = (n) => `$${n.toFixed(2)}`;
 
 function saveState() {
@@ -66,6 +148,7 @@ function saveState() {
 }
 
 function showToast(message, icon = '🌿') {
+  if (!els.toastContainer) return;
   const toast = document.createElement('div');
   toast.className = 'toast';
   toast.innerHTML = `<span>${icon}</span><span>${message}</span>`;
@@ -94,10 +177,80 @@ function getThumbnailHTML(product) {
   return `<div class="cart-item__img" style="background:${product.artBg || '#f6f3ec'};display:grid;place-items:center;padding:6px;">${svg}</div>`;
 }
 
+function renderProductCardHTML(p) {
+  const qty = state.cart[p.id] || 0;
+  const isLiked = state.wishlist.has(p.id);
+  const badgeClass = p.oldPrice
+    ? 'pill-tag--sale'
+    : p.dietary.includes('organic')
+    ? 'pill-tag--organic'
+    : 'pill-tag--local';
+
+  return `
+    <article class="product-card" data-id="${p.id}">
+      <div class="product-card__media" data-action="quickview" data-id="${p.id}">
+        ${getProductMediaHTML(p)}
+        <div class="product-card__badge-row">
+          <div class="product-badges">
+            <span class="pill-tag ${badgeClass}">${p.badge}</span>
+          </div>
+          <button
+            class="wishlist-btn ${isLiked ? 'is-liked' : ''}"
+            type="button"
+            aria-label="Save ${p.name}"
+            data-action="wishlist"
+            data-id="${p.id}"
+          >
+            ${isLiked ? '♥' : '♡'}
+          </button>
+        </div>
+        <span class="quick-view-chip">Quick View</span>
+      </div>
+
+      <div class="product-card__body">
+        <div class="product-card__meta">
+          <span>${p.origin}</span>
+          <span class="product-card__rating">
+            <span class="star-icon">★</span> ${p.rating.toFixed(1)}
+            <span style="color:var(--text-muted);font-weight:500;">(${p.reviews})</span>
+          </span>
+        </div>
+
+        <h3 class="product-card__title" data-action="quickview" data-id="${p.id}">${p.name}</h3>
+        <p class="product-card__unit">${p.unit}</p>
+
+        <div class="product-card__footer">
+          <div class="product-price">
+            <span class="product-price__current">${formatMoney(p.price)}</span>
+            ${p.oldPrice ? `<span class="product-price__old">${formatMoney(p.oldPrice)}</span>` : ''}
+          </div>
+
+          ${
+            qty > 0
+              ? `
+            <div class="qty-stepper">
+              <button type="button" aria-label="Decrease quantity" data-action="dec" data-id="${p.id}">−</button>
+              <span>${qty}</span>
+              <button type="button" aria-label="Increase quantity" data-action="inc" data-id="${p.id}">+</button>
+            </div>`
+              : `
+            <button class="add-btn" type="button" data-action="inc" data-id="${p.id}">
+              <span>+</span> Add
+            </button>`
+          }
+        </div>
+      </div>
+    </article>
+  `;
+}
+
 // ==========================================================================
-// Rendering Categories
+// Rendering Categories & Aisle Showcase
 // ==========================================================================
 function renderCategories() {
+  if (!els.categoryGrid) return;
+  const navigateMode = els.categoryGrid.dataset.nav === 'page';
+
   els.categoryGrid.innerHTML = CATEGORIES.map((cat) => {
     const count =
       cat.id === 'all'
@@ -115,6 +268,11 @@ function renderCategories() {
 
   els.categoryGrid.querySelectorAll('.category-card').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (navigateMode) {
+        const cat = btn.dataset.category;
+        window.location.href = cat === 'all' ? 'fresh-picks.html' : `fresh-picks.html?category=${encodeURIComponent(cat)}`;
+        return;
+      }
       state.category = btn.dataset.category;
       renderCategories();
       renderProducts();
@@ -122,8 +280,33 @@ function renderCategories() {
   });
 }
 
+function renderAisleShowcase() {
+  if (!els.aisleShowcaseGrid) return;
+  const aisles = CATEGORIES.filter((c) => c.id !== 'all');
+  els.aisleShowcaseGrid.innerHTML = aisles
+    .map((cat) => {
+      const count = PRODUCTS.filter((p) => p.category === cat.id).length;
+      const desc = AISLE_DESCRIPTIONS[cat.id] || '';
+      return `
+        <article class="aisle-showcase-card">
+          <div class="aisle-showcase-card__top">
+            <span class="aisle-showcase-card__icon" style="background:${cat.bg}">${cat.icon}</span>
+            <span class="aisle-showcase-card__count">${count} fresh items</span>
+          </div>
+          <h3 class="aisle-showcase-card__title">${cat.name}</h3>
+          <p class="aisle-showcase-card__desc">${desc}</p>
+          <a href="fresh-picks.html?category=${encodeURIComponent(cat.id)}" class="aisle-showcase-card__link">
+            <span>Shop ${cat.name}</span>
+            <span aria-hidden="true">→</span>
+          </a>
+        </article>
+      `;
+    })
+    .join('');
+}
+
 // ==========================================================================
-// Filtering & Rendering Products
+// Filtering & Rendering Products / Bundles
 // ==========================================================================
 function getFilteredProducts() {
   let list = PRODUCTS.filter((p) => {
@@ -152,8 +335,16 @@ function getFilteredProducts() {
 }
 
 function renderProducts() {
-  const items = getFilteredProducts();
-  els.resultsCount.textContent = `Showing ${items.length} fresh ${items.length === 1 ? 'item' : 'items'}`;
+  if (!els.productGrid) return;
+  let items = getFilteredProducts();
+  const limit = Number(els.productGrid.dataset.limit || 0);
+  if (limit > 0 && !state.search.trim() && state.category === 'all' && state.dietary === 'all') {
+    items = items.slice(0, limit);
+  }
+
+  if (els.resultsCount) {
+    els.resultsCount.textContent = `Showing ${items.length} fresh ${items.length === 1 ? 'item' : 'items'}`;
+  }
 
   if (!items.length) {
     els.productGrid.innerHTML = `
@@ -168,74 +359,16 @@ function renderProducts() {
     return;
   }
 
-  els.productGrid.innerHTML = items
-    .map((p) => {
-      const qty = state.cart[p.id] || 0;
-      const isLiked = state.wishlist.has(p.id);
-      const badgeClass = p.oldPrice
-        ? 'pill-tag--sale'
-        : p.dietary.includes('organic')
-        ? 'pill-tag--organic'
-        : 'pill-tag--local';
+  els.productGrid.innerHTML = items.map(renderProductCardHTML).join('');
+}
 
-      return `
-        <article class="product-card" data-id="${p.id}">
-          <div class="product-card__media" data-action="quickview" data-id="${p.id}">
-            ${getProductMediaHTML(p)}
-            <div class="product-card__badge-row">
-              <div class="product-badges">
-                <span class="pill-tag ${badgeClass}">${p.badge}</span>
-              </div>
-              <button
-                class="wishlist-btn ${isLiked ? 'is-liked' : ''}"
-                type="button"
-                aria-label="Save ${p.name}"
-                data-action="wishlist"
-                data-id="${p.id}"
-              >
-                ${isLiked ? '♥' : '♡'}
-              </button>
-            </div>
-            <span class="quick-view-chip">Quick View</span>
-          </div>
-
-          <div class="product-card__body">
-            <div class="product-card__meta">
-              <span>${p.origin}</span>
-              <span class="product-card__rating">
-                <span class="star-icon">★</span> ${p.rating.toFixed(1)}
-                <span style="color:var(--text-muted);font-weight:500;">(${p.reviews})</span>
-              </span>
-            </div>
-
-            <h3 class="product-card__title" data-action="quickview" data-id="${p.id}">${p.name}</h3>
-            <p class="product-card__unit">${p.unit}</p>
-
-            <div class="product-card__footer">
-              <div class="product-price">
-                <span class="product-price__current">${formatMoney(p.price)}</span>
-                ${p.oldPrice ? `<span class="product-price__old">${formatMoney(p.oldPrice)}</span>` : ''}
-              </div>
-
-              ${
-                qty > 0
-                  ? `
-                <div class="qty-stepper">
-                  <button type="button" aria-label="Decrease quantity" data-action="dec" data-id="${p.id}">−</button>
-                  <span>${qty}</span>
-                  <button type="button" aria-label="Increase quantity" data-action="inc" data-id="${p.id}">+</button>
-                </div>`
-                  : `
-                <button class="add-btn" type="button" data-action="inc" data-id="${p.id}">
-                  <span>+</span> Add
-                </button>`
-              }
-            </div>
-          </div>
-        </article>
-      `;
-    })
-    .join('');
+function renderBundles() {
+  if (!els.bundleGrid) return;
+  const bundleIds = ['harvest-box', 'olive-oil-honey', 'cold-pressed-set', 'pasture-dairy', 'butter-croissants', 'sourdough-boule', 'avocado-hass', 'maple-granola'];
+  const items = bundleIds
+    .map((id) => PRODUCTS.find((p) => p.id === id))
+    .filter(Boolean);
+  els.bundleGrid.innerHTML = items.map(renderProductCardHTML).join('');
 }
 
 function resetAllFilters() {
@@ -243,10 +376,10 @@ function resetAllFilters() {
   state.dietary = 'all';
   state.sort = 'featured';
   state.search = '';
-  els.searchInput.value = '';
-  els.searchClear.classList.remove('is-visible');
-  els.sortSelect.value = 'featured';
-  els.wishlistNavBtn.classList.remove('is-active');
+  if (els.searchInput) els.searchInput.value = '';
+  if (els.searchClear) els.searchClear.classList.remove('is-visible');
+  if (els.sortSelect) els.sortSelect.value = 'featured';
+  if (els.wishlistNavBtn) els.wishlistNavBtn.classList.remove('is-active');
   syncFilterPills();
   renderCategories();
   renderProducts();
@@ -277,6 +410,7 @@ function addToCart(id, delta = 1) {
   }
   saveState();
   renderProducts();
+  renderBundles();
   renderCart();
 }
 
@@ -293,10 +427,13 @@ function toggleWishlist(id) {
   saveState();
   updateWishlistBadge();
   renderProducts();
+  renderBundles();
 }
 
 function updateWishlistBadge() {
-  els.wishlistNavCount.textContent = state.wishlist.size;
+  if (els.wishlistNavCount) {
+    els.wishlistNavCount.textContent = state.wishlist.size;
+  }
 }
 
 function getCartTotals() {
@@ -319,10 +456,10 @@ function getCartTotals() {
 function renderCart() {
   const { count, subtotal, discount, afterDiscount, delivery, total } = getCartTotals();
 
-  els.cartBadgeCount.textContent = count;
-  els.cartHeaderSubtotal.textContent = formatMoney(total);
+  if (els.cartBadgeCount) els.cartBadgeCount.textContent = count;
+  if (els.cartHeaderSubtotal) els.cartHeaderSubtotal.textContent = formatMoney(total);
+  if (!els.cartItems) return;
 
-  // Free delivery progress bar
   const pct = Math.min(100, (afterDiscount / FREE_DELIVERY_THRESHOLD) * 100);
   els.deliveryProgressFill.style.width = `${pct}%`;
   if (count === 0) {
@@ -334,7 +471,6 @@ function renderCart() {
     els.deliveryProgressText.innerHTML = `Only <strong>${formatMoney(remaining)}</strong> away from free delivery`;
   }
 
-  // Cart items
   const entries = Object.entries(state.cart).filter(([, qty]) => qty > 0);
   if (!entries.length) {
     els.cartItems.innerHTML = `
@@ -499,9 +635,10 @@ function openCheckoutModal() {
     const slot = state.deliverySlot;
     state.cart = {};
     state.promoApplied = false;
-    els.promoInput.value = '';
+    if (els.promoInput) els.promoInput.value = '';
     saveState();
     renderProducts();
+    renderBundles();
     renderCart();
 
     els.checkoutContent.innerHTML = `
@@ -526,11 +663,12 @@ function openCheckoutModal() {
 // Spotlight Countdown Timer
 // ==========================================================================
 function startCountdown() {
-  let secondsRemaining = 4 * 3600 + 27 * 60 + 48;
   const hEl = document.getElementById('cd-hours');
   const mEl = document.getElementById('cd-mins');
   const sEl = document.getElementById('cd-secs');
+  if (!hEl || !mEl || !sEl) return;
 
+  let secondsRemaining = 4 * 3600 + 27 * 60 + 48;
   const tick = () => {
     const h = Math.floor(secondsRemaining / 3600);
     const m = Math.floor((secondsRemaining % 3600) / 60);
@@ -547,83 +685,113 @@ function startCountdown() {
 // ==========================================================================
 // Event Listeners & Initialization
 // ==========================================================================
+function handleProductGridInteraction(e) {
+  const target = e.target.closest('[data-action]');
+  if (!target) return;
+  const { action, id } = target.dataset;
+  if (action === 'inc') addToCart(id, 1);
+  else if (action === 'dec') addToCart(id, -1);
+  else if (action === 'wishlist') {
+    e.stopPropagation();
+    toggleWishlist(id);
+  } else if (action === 'quickview') {
+    openQuickView(id);
+  }
+}
+
 function bindEvents() {
   window.addEventListener('scroll', () => {
-    els.header.classList.toggle('is-scrolled', window.scrollY > 12);
+    if (els.header) els.header.classList.toggle('is-scrolled', window.scrollY > 12);
   });
 
-  els.searchInput.addEventListener('input', (e) => {
-    state.search = e.target.value;
-    els.searchClear.classList.toggle('is-visible', state.search.length > 0);
-    renderProducts();
-  });
+  if (els.searchInput) {
+    if (state.search) {
+      els.searchInput.value = state.search;
+      if (els.searchClear) els.searchClear.classList.add('is-visible');
+    }
 
-  els.searchClear.addEventListener('click', () => {
-    state.search = '';
-    els.searchInput.value = '';
-    els.searchClear.classList.remove('is-visible');
-    renderProducts();
-    els.searchInput.focus();
-  });
+    els.searchInput.addEventListener('input', (e) => {
+      state.search = e.target.value;
+      if (els.searchClear) els.searchClear.classList.toggle('is-visible', state.search.length > 0);
+      if (els.productGrid) renderProducts();
+    });
+
+    els.searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !els.productGrid && state.search.trim()) {
+        window.location.href = `fresh-picks.html?q=${encodeURIComponent(state.search.trim())}`;
+      }
+    });
+  }
+
+  if (els.searchClear) {
+    els.searchClear.addEventListener('click', () => {
+      state.search = '';
+      els.searchInput.value = '';
+      els.searchClear.classList.remove('is-visible');
+      renderProducts();
+      els.searchInput.focus();
+    });
+  }
 
   els.filterPills.forEach((pill) => {
     pill.addEventListener('click', () => {
       state.dietary = pill.dataset.filter;
-      els.wishlistNavBtn.classList.toggle('is-active', state.dietary === 'saved');
+      if (els.wishlistNavBtn) els.wishlistNavBtn.classList.toggle('is-active', state.dietary === 'saved');
       syncFilterPills();
       renderProducts();
     });
   });
 
-  els.sortSelect.addEventListener('change', (e) => {
-    state.sort = e.target.value;
-    renderProducts();
-  });
-
-  els.wishlistNavBtn.addEventListener('click', () => {
-    state.dietary = state.dietary === 'saved' ? 'all' : 'saved';
-    els.wishlistNavBtn.classList.toggle('is-active', state.dietary === 'saved');
-    syncFilterPills();
-    renderProducts();
-    document.getElementById('aisle-section').scrollIntoView({ behavior: 'smooth' });
-  });
-
-  // Delegated product grid clicks
-  els.productGrid.addEventListener('click', (e) => {
-    const target = e.target.closest('[data-action]');
-    if (!target) return;
-    const { action, id } = target.dataset;
-    if (action === 'inc') addToCart(id, 1);
-    else if (action === 'dec') addToCart(id, -1);
-    else if (action === 'wishlist') {
-      e.stopPropagation();
-      toggleWishlist(id);
-    } else if (action === 'quickview') {
-      openQuickView(id);
-    }
-  });
-
-  // Delegated cart clicks
-  els.cartItems.addEventListener('click', (e) => {
-    const inc = e.target.closest('[data-cart-inc]');
-    const dec = e.target.closest('[data-cart-dec]');
-    const rem = e.target.closest('[data-cart-remove]');
-    if (inc) addToCart(inc.dataset.cartInc, 1);
-    else if (dec) addToCart(dec.dataset.cartDec, -1);
-    else if (rem) {
-      delete state.cart[rem.dataset.cartRemove];
-      saveState();
+  if (els.sortSelect) {
+    els.sortSelect.addEventListener('change', (e) => {
+      state.sort = e.target.value;
       renderProducts();
-      renderCart();
-    }
-  });
+    });
+  }
 
-  // Cart drawer & modal controls
-  els.cartTrigger.addEventListener('click', openCart);
-  els.cartClose.addEventListener('click', closeOverlays);
-  els.backdrop.addEventListener('click', closeOverlays);
-  document.getElementById('qv-close').addEventListener('click', closeOverlays);
-  document.getElementById('co-close').addEventListener('click', closeOverlays);
+  if (els.wishlistNavBtn) {
+    els.wishlistNavBtn.classList.toggle('is-active', state.dietary === 'saved');
+    els.wishlistNavBtn.addEventListener('click', () => {
+      if (!els.productGrid) {
+        window.location.href = 'fresh-picks.html?filter=saved';
+        return;
+      }
+      state.dietary = state.dietary === 'saved' ? 'all' : 'saved';
+      els.wishlistNavBtn.classList.toggle('is-active', state.dietary === 'saved');
+      syncFilterPills();
+      renderProducts();
+      els.productGrid.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
+  if (els.productGrid) els.productGrid.addEventListener('click', handleProductGridInteraction);
+  if (els.bundleGrid) els.bundleGrid.addEventListener('click', handleProductGridInteraction);
+
+  if (els.cartItems) {
+    els.cartItems.addEventListener('click', (e) => {
+      const inc = e.target.closest('[data-cart-inc]');
+      const dec = e.target.closest('[data-cart-dec]');
+      const rem = e.target.closest('[data-cart-remove]');
+      if (inc) addToCart(inc.dataset.cartInc, 1);
+      else if (dec) addToCart(dec.dataset.cartDec, -1);
+      else if (rem) {
+        delete state.cart[rem.dataset.cartRemove];
+        saveState();
+        renderProducts();
+        renderBundles();
+        renderCart();
+      }
+    });
+  }
+
+  if (els.cartTrigger) els.cartTrigger.addEventListener('click', openCart);
+  if (els.cartClose) els.cartClose.addEventListener('click', closeOverlays);
+  if (els.backdrop) els.backdrop.addEventListener('click', closeOverlays);
+
+  const qvClose = document.getElementById('qv-close');
+  const coClose = document.getElementById('co-close');
+  if (qvClose) qvClose.addEventListener('click', closeOverlays);
+  if (coClose) coClose.addEventListener('click', closeOverlays);
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeOverlays();
@@ -636,20 +804,21 @@ function bindEvents() {
     });
   });
 
-  els.promoApply.addEventListener('click', () => {
-    const code = els.promoInput.value.trim().toUpperCase();
-    if (code === 'FRESH15') {
-      state.promoApplied = true;
-      renderCart();
-      showToast('Promo FRESH15 applied — 15% off!', '🎉');
-    } else {
-      showToast('Try promo code FRESH15 for 15% off', '💡');
-    }
-  });
+  if (els.promoApply) {
+    els.promoApply.addEventListener('click', () => {
+      const code = els.promoInput.value.trim().toUpperCase();
+      if (code === 'FRESH15') {
+        state.promoApplied = true;
+        renderCart();
+        showToast('Promo FRESH15 applied — 15% off!', '🎉');
+      } else {
+        showToast('Try promo code FRESH15 for 15% off', '💡');
+      }
+    });
+  }
 
-  els.checkoutBtn.addEventListener('click', openCheckoutModal);
+  if (els.checkoutBtn) els.checkoutBtn.addEventListener('click', openCheckoutModal);
 
-  // Hero & Spotlight quick box actions
   document.querySelectorAll('[data-add-box]').forEach((btn) => {
     btn.addEventListener('click', () => {
       addToCart('harvest-box', 1);
@@ -657,20 +826,24 @@ function bindEvents() {
     });
   });
 
-  // Newsletter
-  els.newsletterForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const email = els.newsletterEmail.value.trim();
-    if (email) {
-      showToast(`Welcome to Verdant! Code FRESH15 sent to ${email}`, '✉️');
-      els.newsletterEmail.value = '';
-    }
-  });
+  if (els.newsletterForm) {
+    els.newsletterForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const email = els.newsletterEmail.value.trim();
+      if (email) {
+        showToast(`Welcome to Verdant! Code FRESH15 sent to ${email}`, '✉️');
+        els.newsletterEmail.value = '';
+      }
+    });
+  }
 }
 
 function init() {
+  syncFilterPills();
   renderCategories();
+  renderAisleShowcase();
   renderProducts();
+  renderBundles();
   renderCart();
   updateWishlistBadge();
   startCountdown();
