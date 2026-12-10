@@ -189,64 +189,16 @@ a {
   flex-shrink: 0;
 }
 
-.brand-mark {
-  position: relative;
-  width: 46px;
-  height: 46px;
-  border-radius: 14px;
-  background: radial-gradient(circle at 26% 22%, #39865c 0%, #1d5137 54%, #0f291c 100%);
-  color: #fff;
-  display: grid;
-  place-items: center;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow:
-    inset 0 2px 3px rgba(255, 255, 255, 0.42),
-    inset 0 -4px 6px rgba(6, 20, 13, 0.65),
-    0 3px 0 #0c2217,
-    0 10px 22px rgba(16, 38, 27, 0.34);
-  transform: perspective(260px) rotateX(7deg) rotateY(-7deg);
-  transition: transform 0.28s var(--ease-out), box-shadow 0.28s var(--ease-out);
+.brand-logo {
+  display: block;
+  width: 92px;
+  height: 70px;
+  object-fit: contain;
+  transition: transform 0.28s var(--ease-out);
 }
 
-.brand-mark--3d::after {
-  content: '';
-  position: absolute;
-  inset: 2px 4px auto 4px;
-  height: 42%;
-  border-radius: 10px 10px 50% 50%;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0) 100%);
-  pointer-events: none;
-}
-
-.brand:hover .brand-mark {
-  transform: perspective(260px) rotateX(0deg) rotateY(0deg) translateY(-2px) scale(1.04);
-  box-shadow:
-    inset 0 2px 4px rgba(255, 255, 255, 0.5),
-    inset 0 -4px 6px rgba(6, 20, 13, 0.65),
-    0 4px 0 #0c2217,
-    0 14px 26px rgba(16, 38, 27, 0.4);
-}
-
-.brand-text {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.05;
-}
-
-.brand-name {
-  font-family: var(--font-display);
-  font-size: 1.35rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--forest-900);
-}
-
-.brand-tagline {
-  font-size: 0.68rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: var(--sage-500);
+.brand:hover .brand-logo {
+  transform: translateY(-2px);
 }
 
 .nav-links {
